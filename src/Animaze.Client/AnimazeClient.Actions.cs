@@ -278,14 +278,12 @@ internal static class Read
             }
             else if (entry.ValueKind is JsonValueKind.Object)
             {
-                string name =
-                    String(entry, "friendlyName")
+                string name = String(entry, "friendlyName")
                     ?? String(entry, "name")
                     ?? String(entry, "animName")
                     ?? String(entry, "itemName")
                     ?? string.Empty;
-                string id =
-                    String(entry, "itemName")
+                string id = String(entry, "itemName")
                     ?? (
                         entry.TryGetProperty("index", out JsonElement index)
                         && index.ValueKind is JsonValueKind.Number

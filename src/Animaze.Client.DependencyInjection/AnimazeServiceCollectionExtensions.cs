@@ -24,8 +24,7 @@ public static class AnimazeServiceCollectionExtensions
         }
         services.TryAddSingleton(sp =>
         {
-            AnimazeClientOptions options =
-                sp.GetService<IOptions<AnimazeClientOptions>>()?.Value
+            AnimazeClientOptions options = sp.GetService<IOptions<AnimazeClientOptions>>()?.Value
                 ?? new AnimazeClientOptions();
             ILogger<AnimazeClient>? logger = sp.GetService<ILogger<AnimazeClient>>();
             return new AnimazeClient(options, logger);
