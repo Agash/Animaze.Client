@@ -2,7 +2,7 @@
 
 .NET client for the [Animaze](https://www.animaze.us/) API: load avatars and scenes, play emotes, poses,
 idle animations and special actions, move the camera and the avatar, switch behaviour overrides, and react
-to avatar changes. Native AOT compatible, System.Text.Json source-generated, `net10.0` and `net11.0`.
+to avatar changes. Native AOT compatible, System.Text.Json source-generated, `net11.0` and `net10.0`.
 
 ## Install
 
