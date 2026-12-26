@@ -18,7 +18,7 @@ public sealed record MouseKeyboardBehavior(
     [property: JsonPropertyName("handToKeyboardDist")] float? HandToKeyboardDistance = null,
     float? XAxisOffset = null,
     float? YAxisOffset = null,
-    [property: JsonPropertyName("zAxisOffset ")] float? ZAxisOffset = null
+    float? ZAxisOffset = null
 ) : AnimazeOverride(BehaviorName, IsEnabled), IAnimazeOverride<MouseKeyboardBehavior>
 {
     private const string BehaviorName = "Mouse Keyboard Behavior";

@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Animaze.Client.Internal;
@@ -33,7 +34,10 @@ public sealed partial class AnimazeClient(
     private AnimazeConnection? _connection;
     private bool _isDisposed;
 
-    /// <summary>Occurs when another avatar was loaded, in Animaze or through its API.</summary>
+    /// <summary>
+    /// Occurs when Animaze tells that another avatar was loaded. Version 1.27 never does, although its reference has the
+    /// event: compare <see cref="GetLoadedAvatarsAsync"/> now and then to notice a change there.
+    /// </summary>
     public event EventHandler<AvatarChangedEventArgs>? AvatarChanged;
 
     /// <summary>Occurs when ChatPal starts to speak. Animaze may say so up to a second early.</summary>
@@ -139,7 +143,10 @@ public sealed partial class AnimazeClient(
 
     /// <summary>Gets the avatars that can be loaded.</summary>
     /// <param name="ct">Cancels the wait for the answer.</param>
-    /// <returns>Their names.</returns>
+    /// <returns>
+    /// Their item names, empty until the Avatars panel was opened once since Animaze started. Those of DLCs the user does
+    /// not own are listed too; Animaze loads them with a watermark.
+    /// </returns>
     public async Task<ImmutableArray<string>> GetAvatarsAsync(CancellationToken ct = default) =>
         (
             await GetAsync("GetAvatars", AnimazeJsonContext.Default.AvatarsAnswer, ct)
@@ -147,19 +154,19 @@ public sealed partial class AnimazeClient(
         ).Avatars;
 
     /// <summary>Loads an avatar.</summary>
-    /// <param name="name">Its name.</param>
+    /// <param name="name">Its item name.</param>
     /// <param name="ct">Cancels the wait for the answer.</param>
     /// <returns>A task that ends when Animaze has confirmed it.</returns>
-    public Task LoadAvatarAsync(string name, CancellationToken ct = default)
+    public async Task LoadAvatarAsync(string name, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(name);
-        return DoAsync("LoadAvatar", new(name), AnimazeJsonContext.Default.NameArguments, ct);
+        await EnsureItemAsync("LoadAvatar", name, ct).ConfigureAwait(false);
+        await DoAsync("LoadAvatar", new(name), AnimazeJsonContext.Default.NameArguments, ct)
+            .ConfigureAwait(false);
     }
 
     /// <summary>Gets the avatars that are loaded. In Animaze Rooms there can be several.</summary>
     /// <param name="ct">Cancels the wait for the answer.</param>
     /// <returns>The avatars.</returns>
-    /// <remarks>Only newer versions of Animaze have it; older ones refuse it.</remarks>
     public async Task<ImmutableArray<AnimazeAvatarInfo>> GetLoadedAvatarsAsync(
         CancellationToken ct = default
     ) =>
@@ -170,7 +177,7 @@ public sealed partial class AnimazeClient(
 
     /// <summary>Gets the scenes that can be loaded.</summary>
     /// <param name="ct">Cancels the wait for the answer.</param>
-    /// <returns>Their names.</returns>
+    /// <returns>Their item names, empty until the Backgrounds panel was opened once since Animaze started.</returns>
     public async Task<ImmutableArray<string>> GetScenesAsync(CancellationToken ct = default) =>
         (
             await GetAsync("GetScenes", AnimazeJsonContext.Default.ScenesAnswer, ct)
@@ -178,25 +185,25 @@ public sealed partial class AnimazeClient(
         ).Scenes;
 
     /// <summary>Loads a scene.</summary>
-    /// <param name="name">Its name.</param>
+    /// <param name="name">Its item name.</param>
     /// <param name="ct">Cancels the wait for the answer.</param>
     /// <returns>A task that ends when Animaze has confirmed it.</returns>
-    public Task LoadSceneAsync(string name, CancellationToken ct = default)
+    public async Task LoadSceneAsync(string name, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(name);
-        return DoAsync("LoadScene", new(name), AnimazeJsonContext.Default.NameArguments, ct);
+        await EnsureItemAsync("LoadScene", name, ct).ConfigureAwait(false);
+        await DoAsync("LoadScene", new(name), AnimazeJsonContext.Default.NameArguments, ct)
+            .ConfigureAwait(false);
     }
 
     /// <summary>Gets the scene that is loaded.</summary>
     /// <param name="ct">Cancels the wait for the answer.</param>
     /// <returns>The scene.</returns>
-    /// <remarks>Only newer versions of Animaze have it; older ones refuse it.</remarks>
     public Task<AnimazeSceneInfo> GetLoadedSceneAsync(CancellationToken ct = default) =>
         GetAsync("GetCurrentSceneInfo", AnimazeJsonContext.Default.AnimazeSceneInfo, ct);
 
     /// <summary>Gets the quickscenes.</summary>
     /// <param name="ct">Cancels the wait for the answer.</param>
-    /// <returns>The quickscenes with their pictures.</returns>
+    /// <returns>The quickscenes. Slots nothing is saved in are left out.</returns>
     public async Task<ImmutableArray<AnimazeQuickscene>> GetQuickscenesAsync(
         CancellationToken ct = default
     ) =>
@@ -212,12 +219,31 @@ public sealed partial class AnimazeClient(
     public Task LoadQuicksceneAsync(int index, CancellationToken ct = default) =>
         DoAsync("LoadQuickscene", new(index), AnimazeJsonContext.Default.IndexArguments, ct);
 
-    /// <summary>Saves the avatar, scene, camera and voice effects of now as a quickscene.</summary>
-    /// <param name="index">The number to save it under.</param>
+    /// <summary>
+    /// Saves the avatar, scene, camera and voice effects of now over a quickscene. A new one needs a name, which only
+    /// Animaze itself can give it.
+    /// </summary>
+    /// <param name="index">The quickscene's number.</param>
     /// <param name="ct">Cancels the wait for the answer.</param>
     /// <returns>A task that ends when Animaze has confirmed it.</returns>
-    public Task SaveQuicksceneAsync(int index, CancellationToken ct = default) =>
-        DoAsync("SaveQuickscene", new(index), AnimazeJsonContext.Default.IndexArguments, ct);
+    public async Task SaveQuicksceneAsync(int index, CancellationToken ct = default)
+    {
+        // Animaze confirms to have saved into an empty slot, and saves nothing.
+        ImmutableArray<AnimazeQuickscene> saved = await GetQuickscenesAsync(ct)
+            .ConfigureAwait(false);
+        if (!saved.Any(quickscene => quickscene.Index == index))
+        {
+            throw new AnimazeException(
+                $"Animaze has no quickscene {index.ToString(CultureInfo.InvariantCulture)} to save over."
+            )
+            {
+                Action = "SaveQuickscene",
+            };
+        }
+
+        await DoAsync("SaveQuickscene", new(index), AnimazeJsonContext.Default.IndexArguments, ct)
+            .ConfigureAwait(false);
+    }
 
     /// <summary>Gets the icon of an avatar, scene, prop, emote, voice effect or any other item.</summary>
     /// <param name="name">The item's name.</param>
@@ -255,15 +281,11 @@ public sealed partial class AnimazeClient(
     /// <param name="itemName">Its item name.</param>
     /// <param name="ct">Cancels the wait for the answer.</param>
     /// <returns>A task that ends when Animaze has confirmed it.</returns>
-    public Task TriggerEmoteAsync(string itemName, CancellationToken ct = default)
+    public async Task TriggerEmoteAsync(string itemName, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(itemName);
-        return DoAsync(
-            "TriggerEmote",
-            new(itemName),
-            AnimazeJsonContext.Default.EmoteArguments,
-            ct
-        );
+        await EnsureItemAsync("TriggerEmote", itemName, ct).ConfigureAwait(false);
+        await DoAsync("TriggerEmote", new(itemName), AnimazeJsonContext.Default.EmoteArguments, ct)
+            .ConfigureAwait(false);
     }
 
     /// <summary>Gets the special actions of the loaded avatar.</summary>
@@ -382,14 +404,17 @@ public sealed partial class AnimazeClient(
     /// <typeparam name="TOverride">Which override.</typeparam>
     /// <param name="ct">Cancels the wait for the answer.</param>
     /// <returns>The override as it is now.</returns>
-    public Task<TOverride> GetOverrideAsync<TOverride>(CancellationToken ct = default)
+    public async Task<TOverride> GetOverrideAsync<TOverride>(CancellationToken ct = default)
         where TOverride : AnimazeOverride, IAnimazeOverride<TOverride> =>
-        SendAsync(
-            "GetOverride",
-            new(TOverride.Name),
-            AnimazeJsonContext.Default.BehaviorArguments,
-            TOverride.Json,
-            ct
+        TOverride.Correct(
+            await SendAsync(
+                    "GetOverride",
+                    new(TOverride.Name),
+                    AnimazeJsonContext.Default.BehaviorArguments,
+                    TOverride.Json,
+                    ct
+                )
+                .ConfigureAwait(false)
         );
 
     /// <summary>Switches an override of the loaded avatar on or off, and changes its settings.</summary>
@@ -492,6 +517,23 @@ public sealed partial class AnimazeClient(
     {
         await connection.Completion.ConfigureAwait(false);
         Raise(nameof(Disconnected), () => Disconnected?.Invoke(this, EventArgs.Empty));
+    }
+
+    // Animaze crashes over an emote it does not have, and shows its loading screen for good over an avatar or a scene.
+    private async Task EnsureItemAsync(string action, string name, CancellationToken ct)
+    {
+        try
+        {
+            _ = await GetItemIconAsync(name, ct).ConfigureAwait(false);
+        }
+        catch (AnimazeException ex)
+            when (ex.Action is not null && ex.InnerException is not JsonException)
+        {
+            throw new AnimazeException($"Animaze has no item '{name}' for '{action}'.", ex)
+            {
+                Action = action,
+            };
+        }
     }
 
     private void OnEvent(MessageHeader header, ReadOnlyMemory<byte> message)

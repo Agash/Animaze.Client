@@ -14,7 +14,10 @@ namespace Animaze.Client.Tests;
 internal sealed class FakeAnimaze : IAsyncDisposable
 {
     private readonly WebApplication _app;
-    private readonly ConcurrentDictionary<string, string?> _answers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string?> _answers = new(StringComparer.Ordinal)
+    {
+        ["GetItemIcon"] = """{"image":""}""",
+    };
     private readonly Channel<JsonElement> _requests = Channel.CreateUnbounded<JsonElement>();
     private readonly Channel<WebSocket> _sockets = Channel.CreateUnbounded<WebSocket>();
     private readonly CancellationTokenSource _stop = new();

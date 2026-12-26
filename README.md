@@ -55,8 +55,23 @@ Positions and rotations are `System.Numerics` types. Change what should move and
 
 ```csharp
 AvatarTransform avatar = await animaze.GetAvatarTransformAsync();
-await animaze.SetAvatarTransformAsync(avatar with { Scale = 1.5f });
+await animaze.SetAvatarTransformAsync(avatar with { Scale = avatar.Scale * 1.5f });
 ```
+
+Every avatar has another size from the start, so multiply the one you read.
+
+### What Animaze gets wrong
+
+This was seen in version 1.27 from Steam.
+
+- An emote it does not have crashes it, and an unknown avatar or scene leaves it on its loading screen until it is
+  restarted. The client asks for the item first and throws instead.
+- `GetAvatarsAsync` and `GetScenesAsync` are empty until the Avatars and Backgrounds panels were opened once since Animaze
+  started. Loading by name works before that.
+- `AvatarChanged` never comes. Compare `GetLoadedAvatarsAsync` now and then to notice another avatar.
+- A new quickscene needs a name, which only Animaze itself can give it. `SaveQuicksceneAsync` saves over one that is
+  there and throws for an empty slot, where Animaze confirms and saves nothing.
+- An action it does not know gets no answer, so such a request ends with the timeout.
 
 ### Overrides
 
@@ -96,8 +111,8 @@ This registers one `AnimazeClient` for the whole application.
 ## Source
 
 The client follows Holotech Studios'
-[API reference](https://holotechconfluence.atlassian.net/wiki/spaces/HD/pages/157941761/Animaze+API). The settings of the
-overrides, the loaded avatar and scene, and the ChatPal events need a recent version of Animaze.
+[API reference](https://holotechconfluence.atlassian.net/wiki/spaces/HD/pages/157941761/Animaze+API). It
+is tested against Animaze from Steam; where Animaze and its reference differ, the client follows Animaze.
 
 ## License
 

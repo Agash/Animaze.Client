@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Animaze.Client.Internal;
 
@@ -10,7 +9,7 @@ namespace Animaze.Client.Overrides;
 /// <param name="SoundSensitivity">How strongly it reacts to the voice. Null keeps the value as it is.</param>
 public sealed record SoundToMouthOpen(
     bool IsEnabled,
-    [property: JsonPropertyName("mouthSmoothTme")] float? MouthSmoothTime = null,
+    float? MouthSmoothTime = null,
     float? SoundSensitivity = null
 ) : AnimazeOverride(BehaviorName, IsEnabled), IAnimazeOverride<SoundToMouthOpen>
 {

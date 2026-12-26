@@ -12,4 +12,7 @@ public interface IAnimazeOverride<TSelf>
 
     /// <summary>Gets how it is written and read.</summary>
     internal static abstract JsonTypeInfo<TSelf> Json { get; }
+
+    /// <summary>Puts right what Animaze answers wrongly.</summary>
+    internal static virtual TSelf Correct(TSelf answer) => answer;
 }

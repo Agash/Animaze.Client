@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Net.WebSockets;
 using System.Numerics;
 using System.Text.Json;
@@ -89,15 +90,21 @@ public sealed class AnimazeClientTests(TestContext testContext)
     public async Task GetPictures_Base64_GivesTheirBytesAsync()
     {
         await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
-        _ = app.Answers("GetQuickscenes", """{"quickslots":[{"index":0,"image":"AQID"}]}""")
+        _ = app.Answers(
+                "GetQuickscenes",
+                """{"quickslots":[{"index":0,"image":"AQID"},{"index":3,"name":"Test"}]}"""
+            )
             .Answers("GetItemIcon", """{"image":"BAU="}""");
         await using AnimazeClient client = await app.ConnectAsync(Ct);
 
-        AnimazeQuickscene quickscene = Assert.ContainsSingle(await client.GetQuickscenesAsync(Ct));
+        ImmutableArray<AnimazeQuickscene> quickscenes = await client.GetQuickscenesAsync(Ct);
         ReadOnlyMemory<byte> icon = await client.GetItemIconAsync("avatar03", Ct);
 
-        Assert.AreEqual(0, quickscene.Index);
-        Assert.AreSequenceEqual((byte[])[1, 2, 3], quickscene.Image.ToArray());
+        Assert.HasCount(2, quickscenes);
+        Assert.AreEqual(0, quickscenes[0].Index);
+        Assert.IsNull(quickscenes[0].Name);
+        Assert.AreSequenceEqual((byte[])[1, 2, 3], quickscenes[0].Image.ToArray());
+        Assert.AreEqual(new(3, "Test"), quickscenes[1]);
         Assert.AreSequenceEqual((byte[])[4, 5], icon.ToArray());
     }
 
@@ -139,7 +146,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
         await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
         _ = app.Answers(
             "GetOverride",
-            """{"behavior":"Sound to Mouth Open","value":true,"mouthSmoothTme":0.25,"soundSensitivity":2}"""
+            """{"behavior":"Sound to Mouth Open","value":true,"mouthSmoothTime":0.25,"soundSensitivity":2}"""
         );
         await using AnimazeClient client = await app.ConnectAsync(Ct);
 
@@ -163,7 +170,8 @@ public sealed class AnimazeClientTests(TestContext testContext)
     public async Task Commands_AsDocumented_AreSentAsync()
     {
         await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
-        _ = app.Answers("ChatbotSendMessage", """{"response":"Hello there"}""");
+        _ = app.Answers("ChatbotSendMessage", """{"response":"Hello there"}""")
+            .Answers("GetQuickscenes", """{"quickslots":[{"index":1,"name":"Test"}]}""");
         await using AnimazeClient client = await app.ConnectAsync(Ct);
 
         await client.LoadAvatarAsync("Avatar03", Ct);
@@ -178,16 +186,87 @@ public sealed class AnimazeClientTests(TestContext testContext)
         Assert.AreEqual("Hello there", reply);
         Assert.AreSequenceEqual(
             [
+                """{"action":"GetItemIcon","name":"Avatar03"}""",
                 """{"action":"LoadAvatar","name":"Avatar03"}""",
+                """{"action":"GetItemIcon","name":"Emote_Alarm"}""",
                 """{"action":"TriggerEmote","itemName":"Emote_Alarm"}""",
                 """{"action":"TriggerIdle","index":2}""",
+                """{"action":"GetQuickscenes"}""",
                 """{"action":"SaveQuickscene","index":1}""",
                 """{"action":"Broadcast","toggle":true}""",
                 """{"action":"CalibrateTracker"}""",
                 """{"action":"ChatbotSendMessage","message":"-echo word for word"}""",
                 """{"action":"ChatbotSendMessage","message":"hi"}""",
             ],
-            await RequestsAsync(app, skip: 0, take: 8)
+            await RequestsAsync(app, skip: 0, take: 11)
+        );
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task Items_AnimazeDoesNotHave_AreNeverSentAsync()
+    {
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
+        _ = app.Answers("GetItemIcon", """{"error":"item not found","image":""}""");
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
+
+        AnimazeException avatar = await Assert.ThrowsExactlyAsync<AnimazeException>(() =>
+            client.LoadAvatarAsync("nobody", Ct)
+        );
+        _ = await Assert.ThrowsExactlyAsync<AnimazeException>(() =>
+            client.LoadSceneAsync("nowhere", Ct)
+        );
+        _ = await Assert.ThrowsExactlyAsync<AnimazeException>(() =>
+            client.TriggerEmoteAsync("nothing", Ct)
+        );
+
+        Assert.AreEqual("Animaze has no item 'nobody' for 'LoadAvatar'.", avatar.Message);
+        Assert.AreEqual("LoadAvatar", avatar.Action);
+        Assert.AreSequenceEqual(
+            [
+                """{"action":"GetItemIcon","name":"nobody"}""",
+                """{"action":"GetItemIcon","name":"nowhere"}""",
+                """{"action":"GetItemIcon","name":"nothing"}""",
+            ],
+            await RequestsAsync(app, skip: 0, take: 3)
+        );
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task SaveQuickscene_EmptySlot_IsRefusedAsync()
+    {
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
+        _ = app.Answers("GetQuickscenes", """{"quickslots":[{"index":1,"name":"Test"}]}""");
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
+
+        AnimazeException refused = await Assert.ThrowsExactlyAsync<AnimazeException>(() =>
+            client.SaveQuicksceneAsync(0, Ct)
+        );
+
+        Assert.AreEqual("Animaze has no quickscene 0 to save over.", refused.Message);
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    [DataRow("""{"value":true,"range":0.08,"maxSmoothingValue":0}""", null, 0.08f)]
+    [DataRow("""{"value":true,"range":0.9,"maxSmoothingValue":0.08}""", 0.9f, 0.08f)]
+    public async Task HeadAngles_SecondSettingUnderTheNameOfTheFirst_IsPutRightAsync(
+        string answer,
+        float? range,
+        float? smoothing
+    )
+    {
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
+        _ = app.Answers(
+            "GetOverride",
+            answer.Insert(1, "\"behavior\":\"Extreme Head Angles Attenuation\",")
+        );
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
+
+        Assert.AreEqual(
+            new ExtremeHeadAnglesAttenuation(IsEnabled: true, range, smoothing),
+            await client.GetOverrideAsync<ExtremeHeadAnglesAttenuation>(Ct)
         );
     }
 
