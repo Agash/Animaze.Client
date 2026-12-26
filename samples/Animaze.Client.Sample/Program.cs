@@ -1,39 +1,49 @@
 using Animaze.Client;
 
-// Lists what the running Animaze offers, and plays an emote when one is named:
-//   Animaze.Client.Sample [emote item name] [ws://host:port]
-Uri endpoint = args.Length > 1 ? new Uri(args[1]) : new Uri("ws://localhost:9000");
-await using AnimazeClient client = new(new AnimazeClientOptions { Endpoint = endpoint });
-client.AvatarChanged += (_, e) => Console.WriteLine($"avatar changed to {e.AvatarName}");
+// Animaze.Client.Sample                 lists what the running Animaze offers, then prints its events
+// Animaze.Client.Sample <item name>     plays an emote first
+using CancellationTokenSource stop = new();
+Console.CancelKeyPress += (_, e) =>
+{
+    e.Cancel = true;
+    stop.Cancel();
+};
+
+await using AnimazeClient animaze = new();
+TaskCompletionSource ended = new();
+animaze.AvatarChanged += (_, e) => Console.WriteLine($"The avatar is now {e.AvatarName}.");
+animaze.ChatPalSpeechStarted += (_, _) => Console.WriteLine("ChatPal speaks.");
+animaze.Disconnected += (_, _) => ended.TrySetResult();
 
 try
 {
-    await client.ConnectAsync();
+    await animaze.ConnectAsync(stop.Token);
+    Print("Avatars", await animaze.GetAvatarsAsync(stop.Token));
+    Print("Scenes", await animaze.GetScenesAsync(stop.Token));
+    Print("Emotes", (await animaze.GetEmotesAsync(stop.Token)).Select(emote => emote.ItemName));
+    Print(
+        "Special actions",
+        (await animaze.GetSpecialActionsAsync(stop.Token)).Select(action => action.Name)
+    );
+    if (args is [string emote])
+    {
+        await animaze.TriggerEmoteAsync(emote, stop.Token);
+    }
+
+    Console.WriteLine("Ctrl+C stops.");
+    await ended.Task.WaitAsync(stop.Token);
 }
 catch (AnimazeException ex)
 {
-    Console.Error.WriteLine(ex.Message);
+    await Console.Error.WriteLineAsync(ex.Message);
     return 1;
 }
-
-Print("avatars", await client.GetAvatarsAsync());
-Print("scenes", await client.GetScenesAsync());
-Print("emotes", await client.GetEmotesAsync());
-Print("special actions", await client.GetSpecialActionsAsync());
-
-if (args.Length > 0)
+catch (OperationCanceledException)
 {
-    await client.TriggerEmoteAsync(args[0]);
-    Console.WriteLine($"played {args[0]}");
+    // Ctrl+C ends the sample.
 }
 
 return 0;
 
-static void Print(string title, IEnumerable<AnimazeItem> items)
-{
-    Console.WriteLine($"{title}:");
-    foreach (AnimazeItem item in items)
-    {
-        Console.WriteLine($"  {item.Name} ({item.Id})");
-    }
-}
+static void Print(string title, IEnumerable<string> names) =>
+    Console.WriteLine($"{title}: {string.Join(", ", names)}");

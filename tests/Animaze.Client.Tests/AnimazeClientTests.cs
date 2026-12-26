@@ -1,311 +1,381 @@
-using System.Net;
-using System.Net.Sockets;
 using System.Net.WebSockets;
-using System.Text;
+using System.Numerics;
 using System.Text.Json;
-using System.Text.Json.Nodes;
+using Animaze.Client.Overrides;
 
 namespace Animaze.Client.Tests;
 
+/// <summary>The messages are those of Animaze's API reference.</summary>
 [TestClass]
-public sealed class AnimazeClientTests
+public sealed class AnimazeClientTests(TestContext testContext)
 {
-    public TestContext TestContext { get; set; } = null!;
+    private CancellationToken Ct => testContext.CancellationToken;
 
     [TestMethod]
     [Timeout(30_000, CooperativeCancellation = true)]
-    public async Task GetEmotesAsync_ReadsNamesAndItemNames()
+    public async Task GetLists_AsDocumented_AreReadAsync()
     {
-        await using FakeAnimaze animaze = await FakeAnimaze.StartAsync(static request =>
-            request["action"]!.GetValue<string>() switch
-            {
-                "GetEmotes" => new JsonObject
-                {
-                    ["emotes"] = new JsonArray(
-                        new JsonObject
-                        {
-                            ["friendlyName"] = "Hearts",
-                            ["itemName"] = "emote_hearts",
-                        }
-                    ),
-                },
-                _ => [],
-            }
-        );
-        await using AnimazeClient client = await animaze.ConnectAsync(
-            TestContext.CancellationToken
-        );
+        await using FakeAnimaze app = new();
+        _ = app.Answers("GetAvatars", """{"avatars":["avatar03","AvatarBomb"]}""")
+            .Answers("GetScenes", """{"scenes":["Spaceship","Stream"]}""")
+            .Answers(
+                "GetEmotes",
+                """{"emotes":[{"friendlyName":"Alarm","itemName":"Emote_Alarm"}]}"""
+            )
+            .Answers(
+                "GetSpecialActions",
+                """{"specialActions":[{"animName":"Come here","index":0}]}"""
+            )
+            .Answers("GetPoses", """{"poseList":[{"animName":"Tongue Out","index":1}]}""")
+            .Answers(
+                "GetIdleAnims",
+                """{"idleList":[{"animName":"Default Idle","index":0},{"animName":"Bored","index":2}]}"""
+            );
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
 
-        var emotes = await client.GetEmotesAsync(TestContext.CancellationToken);
-
-        Assert.HasCount(1, emotes);
-        Assert.AreEqual(new AnimazeItem("Hearts", "emote_hearts"), emotes[0]);
+        Assert.AreSequenceEqual(["avatar03", "AvatarBomb"], await client.GetAvatarsAsync(Ct));
+        Assert.AreSequenceEqual(["Spaceship", "Stream"], await client.GetScenesAsync(Ct));
+        Assert.AreSequenceEqual(
+            [new AnimazeEmote("Alarm", "Emote_Alarm")],
+            await client.GetEmotesAsync(Ct)
+        );
+        Assert.AreSequenceEqual(
+            [new AnimazeAnimation("Come here", 0)],
+            await client.GetSpecialActionsAsync(Ct)
+        );
+        Assert.AreSequenceEqual(
+            [new AnimazeAnimation("Tongue Out", 1)],
+            await client.GetPosesAsync(Ct)
+        );
+        Assert.AreSequenceEqual(
+            [new AnimazeAnimation("Default Idle", 0), new AnimazeAnimation("Bored", 2)],
+            await client.GetIdleAnimationsAsync(Ct)
+        );
     }
 
     [TestMethod]
     [Timeout(30_000, CooperativeCancellation = true)]
-    public async Task TriggerSpecialActionAsync_SendsTheIndex()
+    public async Task GetLoaded_AsDocumented_IsReadAsync()
     {
-        await using FakeAnimaze animaze = await FakeAnimaze.StartAsync(static _ => []);
-        await using AnimazeClient client = await animaze.ConnectAsync(
-            TestContext.CancellationToken
-        );
+        await using FakeAnimaze app = new();
+        _ = app.Answers(
+                "GetCurrentAvatarInfo",
+                """
+                {"avatars":[{"animStandard":"AnimazeStandard_1_0","description":"A red panda.","friendlyName":"Fluffo",
+                "isCustomized":true,"itemName":"avatar01_BS_Full","itemType":"Avatar3D","numProps":1,"props":["crown_king"]}],
+                "numAvatars":1}
+                """
+            )
+            .Answers(
+                "GetCurrentSceneInfo",
+                """{"description":"A gamer's room.","friendlyName":"The RGB Room","itemName":"RGBRoom"}"""
+            );
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
 
-        await client.TriggerSpecialActionAsync(3, TestContext.CancellationToken);
+        AnimazeAvatarInfo avatar = Assert.ContainsSingle(await client.GetLoadedAvatarsAsync(Ct));
 
-        JsonObject sent = animaze.Received.Single();
-        Assert.AreEqual("TriggerSpecialAction", sent["action"]!.GetValue<string>());
-        Assert.AreEqual(3, sent["index"]!.GetValue<int>());
-    }
-
-    [TestMethod]
-    [Timeout(30_000, CooperativeCancellation = true)]
-    public async Task SendAsync_ErrorReply_Throws()
-    {
-        await using FakeAnimaze animaze = await FakeAnimaze.StartAsync(static _ => new JsonObject
-        {
-            ["error"] = "Avatar not found",
-        });
-        await using AnimazeClient client = await animaze.ConnectAsync(
-            TestContext.CancellationToken
-        );
-
-        AnimazeException error = await Assert.ThrowsExactlyAsync<AnimazeException>(() =>
-            client.LoadAvatarAsync("Nobody", TestContext.CancellationToken)
-        );
-
-        Assert.AreEqual("LoadAvatar", error.Action);
-        Assert.Contains("Avatar not found", error.Message);
-    }
-
-    [TestMethod]
-    [Timeout(30_000, CooperativeCancellation = true)]
-    public async Task AvatarChangedEvent_IsRaised()
-    {
-        await using FakeAnimaze animaze = await FakeAnimaze.StartAsync(static _ => []);
-        await using AnimazeClient client = await animaze.ConnectAsync(
-            TestContext.CancellationToken
-        );
-        TaskCompletionSource<string> changed = new(
-            TaskCreationOptions.RunContinuationsAsynchronously
-        );
-        client.AvatarChanged += (_, e) => changed.TrySetResult(e.AvatarName);
-
-        await animaze.PushAsync(
-            new JsonObject { ["event"] = "AvatarChanged", ["new_avatar"] = "AvatarBomb" },
-            TestContext.CancellationToken
-        );
-
+        Assert.AreEqual("avatar01_BS_Full", avatar.ItemName);
+        Assert.AreEqual("Fluffo", avatar.FriendlyName);
+        Assert.IsTrue(avatar.IsCustomized);
+        Assert.AreSequenceEqual(["crown_king"], avatar.Props ?? []);
         Assert.AreEqual(
-            "AvatarBomb",
-            await changed.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken)
+            new AnimazeSceneInfo("RGBRoom", "The RGB Room", "A gamer's room."),
+            await client.GetLoadedSceneAsync(Ct)
         );
     }
 
     [TestMethod]
     [Timeout(30_000, CooperativeCancellation = true)]
-    public async Task ChatPalSpeechEvents_AreRaised()
+    public async Task GetPictures_Base64_GivesTheirBytesAsync()
     {
-        await using FakeAnimaze animaze = await FakeAnimaze.StartAsync(static _ => []);
-        await using AnimazeClient client = await animaze.ConnectAsync(
-            TestContext.CancellationToken
-        );
-        TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        client.ChatPalSpeechStarted += (_, _) => started.TrySetResult();
-        client.ChatPalSpeechEnded += (_, _) => ended.TrySetResult();
+        await using FakeAnimaze app = new();
+        _ = app.Answers("GetQuickscenes", """{"quickslots":[{"index":0,"image":"AQID"}]}""")
+            .Answers("GetItemIcon", """{"image":"BAU="}""");
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
 
-        await animaze.PushAsync(
-            new JsonObject { ["event"] = "ChatbotSpeechStarted" },
-            TestContext.CancellationToken
-        );
-        await animaze.PushAsync(
-            new JsonObject { ["event"] = "ChatbotSpeechEnded" },
-            TestContext.CancellationToken
-        );
+        AnimazeQuickscene quickscene = Assert.ContainsSingle(await client.GetQuickscenesAsync(Ct));
+        ReadOnlyMemory<byte> icon = await client.GetItemIconAsync("avatar03", Ct);
 
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
-        await ended.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+        Assert.AreEqual(0, quickscene.Index);
+        Assert.AreSequenceEqual((byte[])[1, 2, 3], quickscene.Image.ToArray());
+        Assert.AreSequenceEqual((byte[])[4, 5], icon.ToArray());
     }
 
     [TestMethod]
     [Timeout(30_000, CooperativeCancellation = true)]
-    public async Task ChatPal_ReturnsTheReplyAndSpeakEchoes()
+    public async Task Transforms_AsDocumented_AreReadAndWrittenAsync()
     {
-        System.Collections.Concurrent.ConcurrentQueue<string> sent = new();
-        await using FakeAnimaze animaze = await FakeAnimaze.StartAsync(request =>
-        {
-            sent.Enqueue(request["message"]!.GetValue<string>());
-            return new JsonObject { ["response"] = "Hello there" };
-        });
-        await using AnimazeClient client = await animaze.ConnectAsync(
-            TestContext.CancellationToken
-        );
+        const string Transform = """{"position":[0.5,1.75,1],"rotation":[0,0,0,1],"scale":2}""";
+        await using FakeAnimaze app = new();
+        _ = app.Answers("GetAvatarTransform", Transform)
+            .Answers("GetCameraTransform", """{"position":[0,1,2],"rotation":[0,0,0,1]}""")
+            .Answers("GetCameraFov", """{"fov":60}""");
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
 
-        string reply = await client.SendChatPalMessageAsync("hi", TestContext.CancellationToken);
-        await client.SpeakAsync("word for word", TestContext.CancellationToken);
+        AvatarTransform avatar = await client.GetAvatarTransformAsync(Ct);
+        CameraTransform camera = await client.GetCameraTransformAsync(Ct);
+        float fieldOfView = await client.GetCameraFieldOfViewAsync(Ct);
+        await client.SetAvatarTransformAsync(avatar with { Scale = 3 }, Ct);
+        await client.SetCameraTransformAsync(camera, Ct);
+        await client.SetCameraFieldOfViewAsync(45, Ct);
+
+        Assert.AreEqual(new(new Vector3(0.5f, 1.75f, 1), Quaternion.Identity, 2), avatar);
+        Assert.AreEqual(new(new Vector3(0, 1, 2), Quaternion.Identity), camera);
+        Assert.AreEqual(60f, fieldOfView);
+        Assert.AreSequenceEqual(
+            [
+                """{"action":"SetAvatarTransform","position":[0.5,1.75,1],"rotation":[0,0,0,1],"scale":3}""",
+                """{"action":"SetCameraTransform","position":[0,1,2],"rotation":[0,0,0,1]}""",
+                """{"action":"SetCameraFov","fov":45}""",
+            ],
+            await RequestsAsync(app, skip: 3, take: 3)
+        );
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task Overrides_AsDocumented_AreReadAndWrittenAsync()
+    {
+        await using FakeAnimaze app = new();
+        _ = app.Answers(
+            "GetOverride",
+            """{"behavior":"Sound to Mouth Open","value":true,"mouthSmoothTme":0.25,"soundSensitivity":2}"""
+        );
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
+
+        await client.SetOverrideAsync(new AutoBlink(IsEnabled: true, Frequency: 0.5f), Ct);
+        await client.SetOverrideAsync(new CrossEyes(IsEnabled: false), Ct);
+        SoundToMouthOpen mouth = await client.GetOverrideAsync<SoundToMouthOpen>(Ct);
+
+        Assert.AreEqual(new SoundToMouthOpen(IsEnabled: true, 0.25f, 2), mouth);
+        Assert.AreSequenceEqual(
+            [
+                """{"action":"SetOverride","frequency":0.5,"behavior":"Auto Blink","value":true}""",
+                """{"action":"SetOverride","behavior":"Cross Eyes","value":false}""",
+                """{"action":"GetOverride","behavior":"Sound to Mouth Open"}""",
+            ],
+            await RequestsAsync(app, skip: 0, take: 3)
+        );
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task Commands_AsDocumented_AreSentAsync()
+    {
+        await using FakeAnimaze app = new();
+        _ = app.Answers("ChatbotSendMessage", """{"response":"Hello there"}""");
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
+
+        await client.LoadAvatarAsync("Avatar03", Ct);
+        await client.TriggerEmoteAsync("Emote_Alarm", Ct);
+        await client.SetIdleAnimationAsync(2, Ct);
+        await client.SaveQuicksceneAsync(1, Ct);
+        await client.SetBroadcastAsync(isOn: true, Ct);
+        await client.CalibrateTrackerAsync(Ct);
+        await client.SpeakAsync("word for word", Ct);
+        string reply = await client.SendChatPalMessageAsync("hi", Ct);
 
         Assert.AreEqual("Hello there", reply);
-        string[] messages = [.. sent];
-        Assert.HasCount(2, messages);
-        Assert.AreEqual("hi", messages[0]);
-        Assert.AreEqual("-echo word for word", messages[1]);
+        Assert.AreSequenceEqual(
+            [
+                """{"action":"LoadAvatar","name":"Avatar03"}""",
+                """{"action":"TriggerEmote","itemName":"Emote_Alarm"}""",
+                """{"action":"TriggerIdle","index":2}""",
+                """{"action":"SaveQuickscene","index":1}""",
+                """{"action":"Broadcast","toggle":true}""",
+                """{"action":"CalibrateTracker"}""",
+                """{"action":"ChatbotSendMessage","message":"-echo word for word"}""",
+                """{"action":"ChatbotSendMessage","message":"hi"}""",
+            ],
+            await RequestsAsync(app, skip: 0, take: 8)
+        );
     }
 
     [TestMethod]
     [Timeout(30_000, CooperativeCancellation = true)]
-    public async Task SendAsync_NoReply_TimesOut()
+    public async Task Requests_ManyAtOnce_EachGetsItsOwnAnswerAsync()
     {
-        await using FakeAnimaze animaze = await FakeAnimaze.StartAsync(static _ => null);
-        await using AnimazeClient client = await animaze.ConnectAsync(
-            TestContext.CancellationToken,
-            TimeSpan.FromMilliseconds(200)
-        );
+        await using FakeAnimaze app = new();
+        _ = app.Answers("GetAvatars", """{"avatars":["a"]}""")
+            .Answers("GetScenes", """{"scenes":["s"]}""");
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
 
-        _ = await Assert.ThrowsExactlyAsync<AnimazeException>(() =>
-            client.CalibrateTrackerAsync(TestContext.CancellationToken)
+        string[] names =
+        [
+            .. (
+                await Task.WhenAll(
+                    Enumerable
+                        .Range(0, 40)
+                        .Select(async i =>
+                            i % 2 == 0
+                                ? await client.GetAvatarsAsync(Ct)
+                                : await client.GetScenesAsync(Ct)
+                        )
+                )
+            ).Select(static list => list.Single()),
+        ];
+
+        Assert.AreSequenceEqual(
+            Enumerable.Range(0, 40).Select(static i => i % 2 == 0 ? "a" : "s"),
+            names
         );
     }
 
-    /// <summary>A loopback stand-in for Animaze that answers each request through a reply function.</summary>
-    private sealed class FakeAnimaze : IAsyncDisposable
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task Request_Refused_ThrowsWithTheActionAsync()
     {
-        private readonly HttpListener _listener = new();
-        private readonly Func<JsonObject, JsonObject?> _reply;
-        private readonly TaskCompletionSource<WebSocket> _socket = new(
+        await using FakeAnimaze app = new();
+        _ = app.Answers("LoadAvatar", """{"error":"Avatar not found"}""")
+            .Answers("GetPoses", """{"poseList":"none"}""");
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
+
+        AnimazeException refused = await Assert.ThrowsExactlyAsync<AnimazeException>(() =>
+            client.LoadAvatarAsync("Nobody", Ct)
+        );
+        AnimazeException unreadable = await Assert.ThrowsExactlyAsync<AnimazeException>(() =>
+            client.GetPosesAsync(Ct)
+        );
+
+        Assert.AreEqual("LoadAvatar", refused.Action);
+        Assert.Contains("Avatar not found", refused.Message);
+        Assert.AreEqual("GetPoses", unreadable.Action);
+        Assert.IsInstanceOfType<JsonException>(unreadable.InnerException);
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task Request_NoAnswer_TimesOutAsync()
+    {
+        await using FakeAnimaze app = new();
+        _ = app.Answers("CalibrateTracker", json: null);
+        await using AnimazeClient client = new(
+            new() { Endpoint = app.Endpoint, RequestTimeout = TimeSpan.FromMilliseconds(50) }
+        );
+        await client.ConnectAsync(Ct);
+
+        AnimazeException error = await Assert.ThrowsExactlyAsync<AnimazeException>(() =>
+            client.CalibrateTrackerAsync(Ct)
+        );
+
+        Assert.IsInstanceOfType<TimeoutException>(error.InnerException);
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task Events_FailingHandlerAndGarbage_TheOthersStillArriveAsync()
+    {
+        await using FakeAnimaze app = new();
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
+        WebSocket socket = await app.SocketAsync(Ct);
+        List<string> seen = [];
+        TaskCompletionSource<JsonElement> unknown = new(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
-        private readonly CancellationTokenSource _stop = new();
-        private readonly List<JsonObject> _received = [];
-        private Task? _serve;
+        client.ChatPalSpeechStarted += (_, _) => throw new InvalidOperationException("Failed.");
+        client.AvatarChanged += (_, e) => seen.Add(e.AvatarName);
+        client.ChatPalSpeechEnded += (_, _) => seen.Add("ended");
+        client.UnknownEventReceived += (_, e) => unknown.TrySetResult(e.Message);
 
-        private FakeAnimaze(Func<JsonObject, JsonObject?> reply) => _reply = reply;
+        await FakeAnimaze.SendAsync(socket, """{"event":"ChatbotSpeechStarted"}""", Ct);
+        await FakeAnimaze.SendAsync(socket, "not json", Ct);
+        await FakeAnimaze.SendAsync(
+            socket,
+            """{"event":"AvatarChanged","new_avatar":"AvatarBomb"}""",
+            Ct
+        );
+        await FakeAnimaze.SendAsync(socket, """{"event":"ChatbotSpeechEnded"}""", Ct);
+        await FakeAnimaze.SendAsync(
+            socket,
+            """{"event":"SceneChanged","new_scene":"Stream"}""",
+            Ct
+        );
 
-        public Uri Endpoint { get; private set; } = null!;
+        JsonElement message = await unknown.Task.WaitAsync(Ct);
+        Assert.AreEqual("Stream", message.GetProperty("new_scene").GetString());
+        Assert.AreSequenceEqual(["AvatarBomb", "ended"], seen);
+    }
 
-        public IReadOnlyList<JsonObject> Received
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task Connection_LostWhileWaiting_FailsTheRequestAndConnectsAgainAsync()
+    {
+        await using FakeAnimaze app = new();
+        _ = app.Answers("CalibrateTracker", json: null);
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
+        TaskCompletionSource disconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.Disconnected += (_, _) => disconnected.TrySetResult();
+        Task waiting = client.CalibrateTrackerAsync(Ct);
+        _ = await app.RequestAsync(Ct);
+
+        (await app.SocketAsync(Ct)).Abort();
+
+        _ = await Assert.ThrowsExactlyAsync<AnimazeException>(() => waiting);
+        await disconnected.Task.WaitAsync(Ct);
+        Assert.IsFalse(client.IsConnected);
+        _ = await Assert.ThrowsExactlyAsync<AnimazeException>(() => client.GetPosesAsync(Ct));
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task Connection_ClosedByAnimaze_IsAnsweredAndEndsAsync()
+    {
+        await using FakeAnimaze app = new();
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
+        WebSocket socket = await app.SocketAsync(Ct);
+        TaskCompletionSource disconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.Disconnected += (_, _) => disconnected.TrySetResult();
+
+        await socket.CloseOutputAsync(
+            WebSocketCloseStatus.NormalClosure,
+            statusDescription: null,
+            Ct
+        );
+
+        await disconnected.Task.WaitAsync(Ct);
+        await app.ClosedByClient.WaitAsync(Ct);
+        _ = await Assert.ThrowsExactlyAsync<AnimazeException>(() => client.GetPosesAsync(Ct));
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task Disconnect_ThenConnect_OpensANewConnectionAsync()
+    {
+        await using FakeAnimaze app = new();
+        await using AnimazeClient client = await app.ConnectAsync(Ct);
+
+        await client.ConnectAsync(Ct);
+        await client.DisconnectAsync(Ct);
+        Assert.IsFalse(client.IsConnected);
+        await client.ConnectAsync(Ct);
+
+        Assert.IsTrue(client.IsConnected);
+        await client.LoadSceneAsync("Stream", Ct);
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task ConnectAsync_NobodyListens_ThrowsAsync()
+    {
+        Uri endpoint;
+        await using (FakeAnimaze gone = new())
         {
-            get
-            {
-                lock (_received)
-                {
-                    return [.. _received];
-                }
-            }
+            endpoint = gone.Endpoint;
         }
 
-        public static Task<FakeAnimaze> StartAsync(Func<JsonObject, JsonObject?> reply)
+        await using AnimazeClient client = new(new() { Endpoint = endpoint });
+
+        _ = await Assert.ThrowsExactlyAsync<AnimazeException>(() => client.ConnectAsync(Ct));
+    }
+
+    private async Task<string[]> RequestsAsync(FakeAnimaze app, int skip, int take)
+    {
+        List<string> requests = [];
+        while (requests.Count < skip + take)
         {
-            FakeAnimaze animaze = new(reply);
-            int port = FreePort();
-            animaze._listener.Prefixes.Add($"http://localhost:{port}/");
-            animaze._listener.Start();
-            animaze.Endpoint = new Uri($"ws://localhost:{port}/");
-            animaze._serve = animaze.ServeAsync();
-            return Task.FromResult(animaze);
+            requests.Add(await app.RequestAsync(Ct));
         }
 
-        public async Task<AnimazeClient> ConnectAsync(
-            CancellationToken ct,
-            TimeSpan? timeout = null
-        )
-        {
-            AnimazeClient client = new(
-                new AnimazeClientOptions
-                {
-                    Endpoint = Endpoint,
-                    RequestTimeout = timeout ?? TimeSpan.FromSeconds(10),
-                }
-            );
-            await client.ConnectAsync(ct);
-            _ = await _socket.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
-            return client;
-        }
-
-        public async Task PushAsync(JsonObject message, CancellationToken ct)
-        {
-            WebSocket socket = await _socket.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
-            await socket.SendAsync(
-                Encoding.UTF8.GetBytes(message.ToJsonString()),
-                WebSocketMessageType.Text,
-                true,
-                ct
-            );
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await _stop.CancelAsync();
-            _listener.Stop();
-            if (_serve is not null)
-            {
-                try
-                {
-                    await _serve;
-                }
-                catch (Exception ex)
-                    when (ex
-                            is OperationCanceledException
-                                or HttpListenerException
-                                or WebSocketException
-                                or ObjectDisposedException
-                    )
-                {
-                    // The listener stopped under the serve loop, which is how the fake ends.
-                }
-            }
-
-            _listener.Close();
-            _stop.Dispose();
-        }
-
-        private async Task ServeAsync()
-        {
-            HttpListenerContext context = await _listener.GetContextAsync();
-            HttpListenerWebSocketContext accepted = await context.AcceptWebSocketAsync(null);
-            WebSocket socket = accepted.WebSocket;
-            _ = _socket.TrySetResult(socket);
-            byte[] buffer = new byte[16 * 1024];
-            while (!_stop.IsCancellationRequested && socket.State is WebSocketState.Open)
-            {
-                WebSocketReceiveResult received = await socket.ReceiveAsync(buffer, _stop.Token);
-                if (received.MessageType is WebSocketMessageType.Close)
-                {
-                    await socket.CloseOutputAsync(
-                        WebSocketCloseStatus.NormalClosure,
-                        "bye",
-                        CancellationToken.None
-                    );
-                    return;
-                }
-
-                JsonObject request = JsonNode.Parse(buffer.AsSpan(0, received.Count))!.AsObject();
-                lock (_received)
-                {
-                    _received.Add(request);
-                }
-
-                if (_reply(request) is not { } reply)
-                {
-                    continue;
-                }
-
-                reply["action"] = request["action"]!.GetValue<string>();
-                reply["id"] = request["id"]!.GetValue<string>();
-                await socket.SendAsync(
-                    Encoding.UTF8.GetBytes(reply.ToJsonString()),
-                    WebSocketMessageType.Text,
-                    true,
-                    _stop.Token
-                );
-            }
-        }
-
-        private static int FreePort()
-        {
-            using TcpListener probe = new(IPAddress.Loopback, 0);
-            probe.Start();
-            return ((IPEndPoint)probe.LocalEndpoint).Port;
-        }
+        return [.. requests.Skip(skip)];
     }
 }

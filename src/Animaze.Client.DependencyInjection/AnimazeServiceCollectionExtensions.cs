@@ -3,32 +3,31 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Animaze.Client;
+namespace Animaze.Client.DependencyInjection;
 
-/// <summary>DI extensions for <see cref="AnimazeClient"/>.</summary>
+/// <summary>Registers the Animaze client.</summary>
 public static class AnimazeServiceCollectionExtensions
 {
-    /// <summary>
-    /// Registers a singleton <see cref="AnimazeClient"/> wired against the supplied
-    /// <see cref="AnimazeClientOptions"/>.
-    /// </summary>
+    /// <summary>Adds one <see cref="AnimazeClient"/> for the whole application. It still has to be connected.</summary>
+    /// <param name="services">The services to add it to.</param>
+    /// <param name="configure">Changes the options.</param>
+    /// <returns>The services.</returns>
     public static IServiceCollection AddAnimazeClient(
         this IServiceCollection services,
         Action<AnimazeClientOptions>? configure = null
     )
     {
         ArgumentNullException.ThrowIfNull(services);
+        OptionsBuilder<AnimazeClientOptions> options = services.AddOptions<AnimazeClientOptions>();
         if (configure is not null)
         {
-            _ = services.Configure(configure);
+            _ = options.Configure(configure);
         }
-        services.TryAddSingleton(sp =>
-        {
-            AnimazeClientOptions options = sp.GetService<IOptions<AnimazeClientOptions>>()?.Value
-                ?? new AnimazeClientOptions();
-            ILogger<AnimazeClient>? logger = sp.GetService<ILogger<AnimazeClient>>();
-            return new AnimazeClient(options, logger);
-        });
+
+        services.TryAddSingleton(static provider => new AnimazeClient(
+            provider.GetRequiredService<IOptions<AnimazeClientOptions>>().Value,
+            provider.GetService<ILogger<AnimazeClient>>()
+        ));
         return services;
     }
 }

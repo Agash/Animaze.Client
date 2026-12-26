@@ -1,8 +1,8 @@
 # Animaze.Client
 
-.NET client for the [Animaze](https://www.animaze.us/) API: load avatars and scenes, play emotes, poses,
-idle animations and special actions, move the camera and the avatar, switch behaviour overrides, and react
-to avatar changes. Native AOT compatible, System.Text.Json source-generated, `net11.0` and `net10.0`.
+.NET client for the API of [Animaze](https://www.animaze.us/) by FaceRig: load avatars and scenes, play emotes,
+poses and special actions, move the camera and the avatar, set overrides, talk to ChatPal, and hear when the avatar
+changes. Every request and answer is typed. Native AOT compatible, for `net11.0` and `net10.0`.
 
 ## Install
 
@@ -11,33 +11,94 @@ dotnet add package Animaze.Client
 dotnet add package Animaze.Client.DependencyInjection   # optional
 ```
 
-Enable the API in Animaze first: Settings, Animaze API, Enabled. It listens on port 9000 unless changed there.
+Turn the API on in Animaze first: **Settings**, **Animaze API**, **Enabled**. It listens on port 9000 unless it is
+changed there.
 
 ## Use
 
 ```csharp
+using Animaze.Client;
+
 await using AnimazeClient animaze = new();
+animaze.AvatarChanged += (_, e) => Console.WriteLine($"The avatar is now {e.AvatarName}.");
 await animaze.ConnectAsync();
 
-foreach (AnimazeItem emote in await animaze.GetEmotesAsync())
+foreach (AnimazeEmote emote in await animaze.GetEmotesAsync())
 {
-    Console.WriteLine($"{emote.Name}: {emote.Id}");
+    Console.WriteLine($"{emote.FriendlyName}: {emote.ItemName}");
 }
 
-await animaze.TriggerEmoteAsync("emote_hearts");
-animaze.AvatarChanged += (_, e) => Console.WriteLine($"now {e.AvatarName}");
+await animaze.TriggerEmoteAsync("Emote_Alarm");
 ```
 
-Every documented action has a typed method. `SendAsync(action, arguments)` sends any other action and
-returns Animaze's reply as JSON; replies with an `error` field throw `AnimazeException`.
+A request that Animaze refuses, does not answer in time, or cannot get throws an `AnimazeException`. Its `Action` is
+set when Animaze did answer.
 
-## Packages
-
-| Package | Contents |
+| What | Methods |
 |---|---|
-| `Animaze.Client` | The client |
-| `Animaze.Client.DependencyInjection` | `services.AddAnimazeClient(options => ...)` |
+| Avatars | `GetAvatarsAsync`, `LoadAvatarAsync`, `GetLoadedAvatarsAsync` |
+| Scenes | `GetScenesAsync`, `LoadSceneAsync`, `GetLoadedSceneAsync` |
+| Quickscenes | `GetQuickscenesAsync`, `LoadQuicksceneAsync`, `SaveQuicksceneAsync` |
+| Emotes | `GetEmotesAsync`, `TriggerEmoteAsync` |
+| Special actions | `GetSpecialActionsAsync`, `TriggerSpecialActionAsync` |
+| Poses | `GetPosesAsync`, `TriggerPoseAsync` |
+| Idle animations | `GetIdleAnimationsAsync`, `SetIdleAnimationAsync` |
+| Place and size | `GetAvatarTransformAsync`, `SetAvatarTransformAsync` |
+| Camera | `GetCameraTransformAsync`, `SetCameraTransformAsync`, `GetCameraFieldOfViewAsync`, `SetCameraFieldOfViewAsync` |
+| Overrides | `GetOverrideAsync`, `SetOverrideAsync` |
+| ChatPal | `SendChatPalMessageAsync`, `SpeakAsync` |
+| Others | `GetItemIconAsync`, `SetBroadcastAsync` (the virtual camera), `CalibrateTrackerAsync` |
+
+### Moving
+
+Positions and rotations are `System.Numerics` types. Change what should move and keep the rest:
+
+```csharp
+AvatarTransform avatar = await animaze.GetAvatarTransformAsync();
+await animaze.SetAvatarTransformAsync(avatar with { Scale = 1.5f });
+```
+
+### Overrides
+
+Each override is a record in `Animaze.Client.Overrides` with its own settings. A setting left out stays as it is.
+
+```csharp
+using Animaze.Client.Overrides;
+
+await animaze.SetOverrideAsync(new AutoBlink(IsEnabled: true, Frequency: 0.5f));
+SoundToMouthOpen mouth = await animaze.GetOverrideAsync<SoundToMouthOpen>();
+```
+
+### Connection
+
+The client does not connect again by itself. `Disconnected` occurs when the connection ends, and `ConnectAsync` opens a
+new one:
+
+```csharp
+animaze.Disconnected += (_, _) => Console.WriteLine("Animaze is gone.");
+```
+
+### Actions of newer versions
+
+`SendAsync` sends an action the client has no method for, with the types of your own source-generated JSON context.
+`UnknownEventReceived` passes on the events it does not know.
+
+## Dependency injection
+
+```csharp
+using Animaze.Client.DependencyInjection;
+
+services.AddAnimazeClient(options => options.Endpoint = new Uri("ws://192.168.1.20:9000"));
+```
+
+This registers one `AnimazeClient` for the whole application.
+
+## Source
+
+The client follows Holotech Studios'
+[API reference](https://holotechconfluence.atlassian.net/wiki/spaces/HD/pages/157941761/Animaze+API). The settings of the
+overrides, the loaded avatar and scene, and the ChatPal events need a recent version of Animaze.
 
 ## License
 
-MIT. Animaze is a product of Holotech Studios; this project is not affiliated with it.
+[MIT](LICENSE.txt). Animaze is a product of Holotech Studios; this project is not affiliated with it.
