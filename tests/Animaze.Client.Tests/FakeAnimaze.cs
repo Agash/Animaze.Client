@@ -1,19 +1,19 @@
 using System.Collections.Concurrent;
-using System.Globalization;
-using System.Net;
-using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 
 namespace Animaze.Client.Tests;
 
 /// <summary>Animaze's API on this machine: answers each action with what a test sets, or else confirms it.</summary>
 internal sealed class FakeAnimaze : IAsyncDisposable
 {
-    private readonly HttpListener _listener = new();
+    private readonly WebApplication _app;
     private readonly ConcurrentDictionary<string, string?> _answers = new(StringComparer.Ordinal);
     private readonly Channel<JsonElement> _requests = Channel.CreateUnbounded<JsonElement>();
     private readonly Channel<WebSocket> _sockets = Channel.CreateUnbounded<WebSocket>();
@@ -21,24 +21,28 @@ internal sealed class FakeAnimaze : IAsyncDisposable
     private readonly TaskCompletionSource _closed = new(
         TaskCreationOptions.RunContinuationsAsynchronously
     );
-    private readonly Task _serving;
 
-    public FakeAnimaze()
+    private FakeAnimaze()
     {
-        using TcpListener probe = new(IPAddress.Loopback, 0);
-        probe.Start();
-        string port = ((IPEndPoint)probe.LocalEndpoint).Port.ToString(CultureInfo.InvariantCulture);
-        probe.Stop();
-        _listener.Prefixes.Add($"http://localhost:{port}/");
-        _listener.Start();
-        Endpoint = new($"ws://localhost:{port}/");
-        _serving = ServeAsync();
+        WebApplicationBuilder builder = WebApplication.CreateEmptyBuilder(new());
+        _ = builder.WebHost.UseKestrelCore().UseUrls("http://127.0.0.1:0");
+        _app = builder.Build();
+        _ = _app.UseWebSockets();
+        _app.Run(ServeAsync);
     }
 
-    public Uri Endpoint { get; }
+    public Uri Endpoint =>
+        new(_app.Urls.Single().Replace("http:", "ws:", StringComparison.Ordinal));
 
     /// <summary>Gets a task that ends when a client has sent its close frame.</summary>
     public Task ClosedByClient => _closed.Task;
+
+    public static async Task<FakeAnimaze> StartAsync(CancellationToken ct)
+    {
+        FakeAnimaze app = new();
+        await app._app.StartAsync(ct);
+        return app;
+    }
 
     public static Task SendAsync(WebSocket socket, string json, CancellationToken ct) =>
         socket.SendAsync(
@@ -76,34 +80,21 @@ internal sealed class FakeAnimaze : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _stop.CancelAsync();
-        _listener.Close();
-        await _serving;
+        await _app.DisposeAsync();
         _stop.Dispose();
     }
 
-    private async Task ServeAsync()
+    private async Task ServeAsync(HttpContext context)
     {
+        using WebSocket socket = await context.WebSockets.AcceptWebSocketAsync();
+        await _sockets.Writer.WriteAsync(socket, _stop.Token);
         try
         {
-            while (true)
-            {
-                HttpListenerContext context = await _listener.GetContextAsync();
-                WebSocket socket = (
-                    await context.AcceptWebSocketAsync(subProtocol: null)
-                ).WebSocket;
-                await _sockets.Writer.WriteAsync(socket, _stop.Token);
-                await AnswerAsync(socket);
-            }
+            await AnswerAsync(socket);
         }
-        catch (Exception ex)
-            when (ex
-                    is OperationCanceledException
-                        or HttpListenerException
-                        or ObjectDisposedException
-                        or WebSocketException
-            )
+        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException)
         {
-            // The test is over.
+            // The test ended the connection or is over.
         }
     }
 

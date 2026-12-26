@@ -15,7 +15,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task GetLists_AsDocumented_AreReadAsync()
     {
-        await using FakeAnimaze app = new();
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
         _ = app.Answers("GetAvatars", """{"avatars":["avatar03","AvatarBomb"]}""")
             .Answers("GetScenes", """{"scenes":["Spaceship","Stream"]}""")
             .Answers(
@@ -57,7 +57,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task GetLoaded_AsDocumented_IsReadAsync()
     {
-        await using FakeAnimaze app = new();
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
         _ = app.Answers(
                 "GetCurrentAvatarInfo",
                 """
@@ -88,7 +88,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task GetPictures_Base64_GivesTheirBytesAsync()
     {
-        await using FakeAnimaze app = new();
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
         _ = app.Answers("GetQuickscenes", """{"quickslots":[{"index":0,"image":"AQID"}]}""")
             .Answers("GetItemIcon", """{"image":"BAU="}""");
         await using AnimazeClient client = await app.ConnectAsync(Ct);
@@ -106,7 +106,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
     public async Task Transforms_AsDocumented_AreReadAndWrittenAsync()
     {
         const string Transform = """{"position":[0.5,1.75,1],"rotation":[0,0,0,1],"scale":2}""";
-        await using FakeAnimaze app = new();
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
         _ = app.Answers("GetAvatarTransform", Transform)
             .Answers("GetCameraTransform", """{"position":[0,1,2],"rotation":[0,0,0,1]}""")
             .Answers("GetCameraFov", """{"fov":60}""");
@@ -136,7 +136,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task Overrides_AsDocumented_AreReadAndWrittenAsync()
     {
-        await using FakeAnimaze app = new();
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
         _ = app.Answers(
             "GetOverride",
             """{"behavior":"Sound to Mouth Open","value":true,"mouthSmoothTme":0.25,"soundSensitivity":2}"""
@@ -162,7 +162,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task Commands_AsDocumented_AreSentAsync()
     {
-        await using FakeAnimaze app = new();
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
         _ = app.Answers("ChatbotSendMessage", """{"response":"Hello there"}""");
         await using AnimazeClient client = await app.ConnectAsync(Ct);
 
@@ -195,7 +195,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task Requests_ManyAtOnce_EachGetsItsOwnAnswerAsync()
     {
-        await using FakeAnimaze app = new();
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
         _ = app.Answers("GetAvatars", """{"avatars":["a"]}""")
             .Answers("GetScenes", """{"scenes":["s"]}""");
         await using AnimazeClient client = await app.ConnectAsync(Ct);
@@ -225,7 +225,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task Request_Refused_ThrowsWithTheActionAsync()
     {
-        await using FakeAnimaze app = new();
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
         _ = app.Answers("LoadAvatar", """{"error":"Avatar not found"}""")
             .Answers("GetPoses", """{"poseList":"none"}""");
         await using AnimazeClient client = await app.ConnectAsync(Ct);
@@ -247,7 +247,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task Request_NoAnswer_TimesOutAsync()
     {
-        await using FakeAnimaze app = new();
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
         _ = app.Answers("CalibrateTracker", json: null);
         await using AnimazeClient client = new(
             new() { Endpoint = app.Endpoint, RequestTimeout = TimeSpan.FromMilliseconds(50) }
@@ -265,7 +265,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task Events_FailingHandlerAndGarbage_TheOthersStillArriveAsync()
     {
-        await using FakeAnimaze app = new();
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
         await using AnimazeClient client = await app.ConnectAsync(Ct);
         WebSocket socket = await app.SocketAsync(Ct);
         List<string> seen = [];
@@ -300,7 +300,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task Connection_LostWhileWaiting_FailsTheRequestAndConnectsAgainAsync()
     {
-        await using FakeAnimaze app = new();
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
         _ = app.Answers("CalibrateTracker", json: null);
         await using AnimazeClient client = await app.ConnectAsync(Ct);
         TaskCompletionSource disconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -320,7 +320,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task Connection_ClosedByAnimaze_IsAnsweredAndEndsAsync()
     {
-        await using FakeAnimaze app = new();
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
         await using AnimazeClient client = await app.ConnectAsync(Ct);
         WebSocket socket = await app.SocketAsync(Ct);
         TaskCompletionSource disconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -341,7 +341,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task Disconnect_ThenConnect_OpensANewConnectionAsync()
     {
-        await using FakeAnimaze app = new();
+        await using FakeAnimaze app = await FakeAnimaze.StartAsync(Ct);
         await using AnimazeClient client = await app.ConnectAsync(Ct);
 
         await client.ConnectAsync(Ct);
@@ -358,7 +358,7 @@ public sealed class AnimazeClientTests(TestContext testContext)
     public async Task ConnectAsync_NobodyListens_ThrowsAsync()
     {
         Uri endpoint;
-        await using (FakeAnimaze gone = new())
+        await using (FakeAnimaze gone = await FakeAnimaze.StartAsync(Ct))
         {
             endpoint = gone.Endpoint;
         }
