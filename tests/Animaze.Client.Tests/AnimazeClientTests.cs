@@ -360,6 +360,11 @@ public sealed class AnimazeClientTests(TestContext testContext)
         await FakeAnimaze.SendAsync(socket, "not json", Ct);
         await FakeAnimaze.SendAsync(
             socket,
+            """{"event":"AvatarChanged","new_avatar":"One","new_avatar":"Two"}""",
+            Ct
+        );
+        await FakeAnimaze.SendAsync(
+            socket,
             """{"event":"AvatarChanged","new_avatar":"AvatarBomb"}""",
             Ct
         );
